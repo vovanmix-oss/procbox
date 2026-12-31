@@ -1,0 +1,57 @@
+{
+  "name": "procbox",
+  "version": "0.1.0",
+  "description": "Zero-Docker OS-native subprocess confinement SDK for Node.js & Python agents (Linux bwrap/Landlock + macOS Seatbelt + loopback domain-allowlist proxy) with zero working-tree dotfile leaks on SIGKILL.",
+  "license": "MIT",
+  "author": "vovanmix",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "procbox": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.18.0"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vovanmix-oss/procbox.git"
+  },
+  "homepage": "https://github.com/vovanmix-oss/procbox#readme",
+  "bugs": {
+    "url": "https://github.com/vovanmix-oss/procbox/issues"
+  },
+  "keywords": [
+    "sandbox",
+    "agent-sandbox",
+    "bubblewrap",
+    "bwrap",
+    "landlock",
+    "seatbelt",
+    "sandbox-exec",
+    "security",
+    "confinement"
+  ],
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "typescript": "^5.8.2"
+  }
+}

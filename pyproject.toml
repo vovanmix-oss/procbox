@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "procbox"
+version = "0.1.0"
+description = "Zero-Docker OS-native subprocess confinement SDK for Python & TypeScript agents (Linux Landlock/bwrap/rlimit + macOS Seatbelt + loopback domain-allowlist proxy) with zero host-workdir dotfile leaks on SIGKILL."
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "vovanmix" }]
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["sandbox", "landlock", "bubblewrap", "seatbelt", "agent-security", "confinement", "subprocess"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Operating System :: POSIX :: Linux",
+  "Operating System :: MacOS",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Security",
+  "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/vovanmix-oss/procbox"
+Repository = "https://github.com/vovanmix-oss/procbox"
+Issues = "https://github.com/vovanmix-oss/procbox/issues"
+
+[project.scripts]
+procbox = "procbox.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["python"]
+
+[tool.setuptools.package-data]
+procbox = ["py.typed"]

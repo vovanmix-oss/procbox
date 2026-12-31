@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+dist/
+dist-test/
+build/
+*.egg-info/
+.pytest_cache/
+node_modules/
+*.tgz
