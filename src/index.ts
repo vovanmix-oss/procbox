@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmod, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { homedir, platform, tmpdir } from 'node:os';
@@ -14,6 +14,7 @@ export interface SandboxPolicy {
   passEnv?: Record<string, string>;
   timeoutMs?: number;
   protectGitHooks?: boolean;
+  requireKernelIsolation?: boolean;
   protectDotenv?: boolean;
 }
 
@@ -99,6 +100,7 @@ export function buildMacosSeatbeltProfile(policy: SandboxPolicy, ephemeralHome: 
     '(allow signal (target self))',
     '(allow sysctl-read)',
     '(allow mach-lookup)',
+    '(deny mach-lookup (global-name "com.apple.securityd") (global-name "com.apple.pasteboard.1") (global-name "com.apple.coreservices.appleevents"))',
     '(allow file-read* (subpath "/System") (subpath "/usr/lib") (subpath "/usr/bin") (subpath "/bin") (subpath "/sbin") (subpath "/Library/Frameworks") (subpath "/opt/homebrew") (subpath "/usr/local") (subpath "/private/etc/ssl") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/zero"))',
     `(allow file-read* file-write* (subpath ${sbplQuote(ephemeralHome)}))`,
     `(allow file-read* (subpath ${sbplQuote(cwdAbs)}))`,
@@ -115,6 +117,10 @@ export function buildMacosSeatbeltProfile(policy: SandboxPolicy, ephemeralHome: 
   }
   if (policy.protectGitHooks ?? true) {
     lines.push(`(deny file-write* (subpath ${sbplQuote(join(cwdAbs, '.git', 'hooks'))}))`);
+  }
+  if (policy.protectDotenv ?? true) {
+    const escapedCwd = cwdAbs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    lines.push(`(deny file-read* file-write* (regex #"^${escapedCwd}/\\.env(\\..+)?$"))`);
   }
   for (const d of policy.denyPaths ?? []) {
     lines.push(`(deny file-read* file-write* (subpath ${sbplQuote(resolve(d))}))`);
@@ -189,6 +195,38 @@ export async function buildBwrapArgs(
   return args;
 }
 
+let cachedSeatbeltUsable: boolean | null = null;
+function isSeatbeltUsable(): boolean {
+  if (cachedSeatbeltUsable !== null) return cachedSeatbeltUsable;
+  if (platform() !== 'darwin' || !existsSync('/usr/bin/sandbox-exec')) {
+    cachedSeatbeltUsable = false;
+    return false;
+  }
+  const r = spawnSync('/usr/bin/sandbox-exec', ['-p', '(version 1)(allow default)', '/usr/bin/true'], { stdio: 'ignore', timeout: 2000 });
+  cachedSeatbeltUsable = r.status === 0;
+  return cachedSeatbeltUsable;
+}
+
+let cachedBwrapPath: string | false | null = null;
+function findUsableBwrap(): string | null {
+  if (cachedBwrapPath !== null) return cachedBwrapPath || null;
+  if (platform() !== 'linux') {
+    cachedBwrapPath = false;
+    return null;
+  }
+  for (const cand of ['/usr/bin/bwrap', '/bin/bwrap']) {
+    if (existsSync(cand)) {
+      const r = spawnSync(cand, ['--ro-bind', '/', '/', '--', '/bin/true'], { stdio: 'ignore', timeout: 2000 });
+      if (r.status === 0) {
+        cachedBwrapPath = cand;
+        return cand;
+      }
+    }
+  }
+  cachedBwrapPath = false;
+  return null;
+}
+
 export async function runSandboxed(argv: readonly string[], policy: SandboxPolicy = {}): Promise<SandboxResult> {
   if (argv.length === 0) throw new Error('argv must contain at least one command');
   const cwdAbs = resolve(policy.cwd ?? '.');
@@ -205,11 +243,22 @@ export async function runSandboxed(argv: readonly string[], policy: SandboxPolic
     let args = argv.slice(1);
     let backend = 'posix-isolated-home';
 
-    if (platform() === 'darwin' && existsSync('/usr/bin/sandbox-exec')) {
+    if (isSeatbeltUsable()) {
       const profile = buildMacosSeatbeltProfile(policy, ephemeralHome);
       cmd = '/usr/bin/sandbox-exec';
       args = ['-p', profile, ...argv];
       backend = 'macos-seatbelt';
+    } else if (platform() === 'linux') {
+      const bwrapPath = findUsableBwrap();
+      if (bwrapPath) {
+        const bwrapFull = await buildBwrapArgs(bwrapPath, policy, ephemeralHome, argv);
+        cmd = bwrapFull[0]!;
+        args = bwrapFull.slice(1);
+        backend = 'linux-bwrap';
+      }
+    }
+    if (policy.requireKernelIsolation && backend === 'posix-isolated-home') {
+      throw new Error('Kernel sandbox unavailable in current host environment (nested sandbox or unprivileged container)');
     }
 
     return await new Promise<SandboxResult>((resolvePromise, rejectPromise) => {

@@ -79,11 +79,15 @@ def make_preexec_confinement(
         except Exception:
             pass
         try:
-            # Cap file creation size at 256 MiB
             fsize = 256 * 1024 * 1024
             resource.setrlimit(resource.RLIMIT_FSIZE, (fsize, fsize))
         except Exception:
             pass
+        if max_procs > 0 and hasattr(resource, "RLIMIT_NPROC"):
+            try:
+                resource.setrlimit(resource.RLIMIT_NPROC, (max_procs, max_procs))
+            except Exception:
+                pass
         if platform.system() != "Linux":
             return
 
