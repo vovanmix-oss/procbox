@@ -1,4 +1,4 @@
-name: Publish to npm
+name: Publish to npm and PyPI
 
 on:
   release:
@@ -10,7 +10,7 @@ permissions:
   id-token: write
 
 jobs:
-  publish:
+  publish-npm:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,6 +20,7 @@ jobs:
       - run: npm install -g npm@11
       - run: npm install --no-save
       - run: npm run typecheck
+      - run: npm run build
       - run: npm test
       - name: Publish or stage to npm with SLSA provenance
         env:
@@ -34,3 +35,36 @@ jobs:
           else
             npm publish --provenance --access public --ignore-scripts
           fi
+
+  publish-pypi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --upgrade pip pytest build twine
+      - run: python -m pip install -e .
+      - run: pytest -q
+      - run: python -m build
+      - name: Check PYPI_API_TOKEN availability
+        id: check_token
+        env:
+          PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+        run: |
+          if [ -n "$PYPI_API_TOKEN" ]; then
+            echo "has_token=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_token=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publish to PyPI via API token
+        if: steps.check_token.outputs.has_token == 'true'
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+        run: python -m twine upload --non-interactive dist/*
+      - name: Publish to PyPI via OIDC Trusted Publisher
+        if: steps.check_token.outputs.has_token != 'true'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          attestations: true
