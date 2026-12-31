@@ -1,5 +1,5 @@
 {
-  "name": "procbox",
+  "name": "procbox-js",
   "version": "0.1.0",
   "description": "Zero-Docker OS-native subprocess confinement SDK for Node.js & Python agents (Linux bwrap/Landlock + macOS Seatbelt + loopback domain-allowlist proxy) with zero working-tree dotfile leaks on SIGKILL.",
   "license": "MIT",
