@@ -1,8 +1,9 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { chmod, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { homedir, platform, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { dirname as pathDirname } from 'node:path';
 
 export interface SandboxPolicy {
   cwd?: string;
@@ -89,9 +90,31 @@ function sbplQuote(p: string): string {
   return `"${p.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
+function canonicalPath(p: string): string {
+  const abs = resolve(p);
+  try {
+    return realpathSync(abs);
+  } catch {
+    const segments: string[] = [];
+    let cur = abs;
+    while (true) {
+      const parent = pathDirname(cur);
+      if (parent === cur) return abs;
+      segments.unshift(cur.slice(parent.length + (parent.endsWith('/') ? 0 : 1)));
+      cur = parent;
+      try {
+        return join(realpathSync(cur), ...segments);
+      } catch {
+        // continue walking up
+      }
+    }
+  }
+}
+
 export function buildMacosSeatbeltProfile(policy: SandboxPolicy, ephemeralHome: string): string {
-  const cwdAbs = resolve(policy.cwd ?? '.');
-  const realHome = resolve(homedir());
+  const cwdAbs = canonicalPath(policy.cwd ?? '.');
+  const homeAbs = canonicalPath(ephemeralHome);
+  const realHome = canonicalPath(homedir());
   const lines = [
     '(version 1)',
     '(deny default)',
@@ -102,15 +125,15 @@ export function buildMacosSeatbeltProfile(policy: SandboxPolicy, ephemeralHome: 
     '(allow mach-lookup)',
     '(deny mach-lookup (global-name "com.apple.securityd") (global-name "com.apple.pasteboard.1") (global-name "com.apple.coreservices.appleevents"))',
     '(allow file-read* (subpath "/System") (subpath "/usr/lib") (subpath "/usr/bin") (subpath "/bin") (subpath "/sbin") (subpath "/Library/Frameworks") (subpath "/opt/homebrew") (subpath "/usr/local") (subpath "/private/etc/ssl") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/zero"))',
-    `(allow file-read* file-write* (subpath ${sbplQuote(ephemeralHome)}))`,
+    `(allow file-read* file-write* (subpath ${sbplQuote(homeAbs)}))`,
     `(allow file-read* (subpath ${sbplQuote(cwdAbs)}))`,
   ];
 
   for (const r of policy.allowRead ?? []) {
-    lines.push(`(allow file-read* (subpath ${sbplQuote(resolve(r))}))`);
+    lines.push(`(allow file-read* (subpath ${sbplQuote(canonicalPath(r))}))`);
   }
   for (const w of policy.allowWrite ?? []) {
-    lines.push(`(allow file-read* file-write* (subpath ${sbplQuote(resolve(w))}))`);
+    lines.push(`(allow file-read* file-write* (subpath ${sbplQuote(canonicalPath(w))}))`);
   }
   for (const rel of ['.ssh', '.aws', '.gnupg', '.config/gh', '.npmrc', 'Library/Keychains']) {
     lines.push(`(deny file-read* file-write* (subpath ${sbplQuote(join(realHome, rel))}))`);
@@ -119,11 +142,11 @@ export function buildMacosSeatbeltProfile(policy: SandboxPolicy, ephemeralHome: 
     lines.push(`(deny file-write* (subpath ${sbplQuote(join(cwdAbs, '.git', 'hooks'))}))`);
   }
   if (policy.protectDotenv ?? true) {
-    const escapedCwd = cwdAbs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    lines.push(`(deny file-read* file-write* (regex #"^${escapedCwd}/\\.env(\\..+)?$"))`);
+    const escapedCwd = cwdAbs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/"/g, '\\"');
+    lines.push(`(deny file-read* file-write* (regex #"^${escapedCwd}(/.*)?/\\.env(\\..+)?$"))`);
   }
   for (const d of policy.denyPaths ?? []) {
-    lines.push(`(deny file-read* file-write* (subpath ${sbplQuote(resolve(d))}))`);
+    lines.push(`(deny file-read* file-write* (subpath ${sbplQuote(canonicalPath(d))}))`);
   }
   if (policy.allowNetwork) {
     lines.push('(allow network*)');
@@ -306,4 +329,23 @@ export async function runSandboxed(argv: readonly string[], policy: SandboxPolic
   } finally {
     await rm(ephemeralHome, { recursive: true, force: true });
   }
+}
+
+export interface SandboxCapabilities {
+  platform: string;
+  recommendedBackend: 'seatbelt' | 'bwrap' | 'fallback';
+  sandboxExecPath: string | null;
+  bwrapPath: string | null;
+}
+
+export function detectCapabilities(): SandboxCapabilities {
+  const plat = platform();
+  const sandboxExecPath = plat === 'darwin' && existsSync('/usr/bin/sandbox-exec') ? '/usr/bin/sandbox-exec' : null;
+  let bwrapPath: string | null = null;
+  if (plat === 'linux') {
+    const res = spawnSync('which', ['bwrap'], { encoding: 'utf8' });
+    if (res.status === 0 && res.stdout.trim()) bwrapPath = res.stdout.trim();
+  }
+  const recommendedBackend = sandboxExecPath ? 'seatbelt' : bwrapPath ? 'bwrap' : 'fallback';
+  return { platform: plat, recommendedBackend, sandboxExecPath, bwrapPath };
 }

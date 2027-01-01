@@ -40,3 +40,31 @@ test('TS runSandboxed scrubs secrets/hijack vars and leaves zero dotfile leaks i
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+test('buildMacosSeatbeltProfile canonicalizes symlinks and blocks nested .env files', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'procbox-sbpl-'));
+  try {
+    const profile = buildMacosSeatbeltProfile({ cwd: dir, protectDotenv: true }, dir);
+    const canonicalDir = realpathSync(dir);
+    assert.ok(profile.includes(`(subpath "${canonicalDir}")`), 'Expected canonical realpath in SBPL profile');
+    assert.ok(profile.includes('(/.*)?/\\.env(\\..+)?$'), 'Expected nested .env regex protection');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('procbox CLI --capabilities --json and --print-profile work deterministically', () => {
+  const cliPath = resolve('dist/cli.js');
+  const capsRaw = execFileSync(process.execPath, [cliPath, '--capabilities', '--json'], { encoding: 'utf8' });
+  const caps = JSON.parse(capsRaw) as { platform: string; recommendedBackend: string };
+  assert.equal(caps.platform, process.platform);
+  assert.ok(['seatbelt', 'bwrap', 'fallback'].includes(caps.recommendedBackend));
+
+  const prof = execFileSync(process.execPath, [cliPath, '--print-profile', '--cwd', '.'], { encoding: 'utf8' });
+  assert.ok(prof.includes('(version 1)'));
+  assert.ok(prof.includes('(deny default)'));
+});

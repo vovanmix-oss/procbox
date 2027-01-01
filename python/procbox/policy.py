@@ -136,7 +136,7 @@ def build_macos_seatbelt_profile(policy: SandboxPolicy, ephemeral_home: str) -> 
         '(deny mach-lookup (global-name "com.apple.securityd") (global-name "com.apple.pasteboard.1") (global-name "com.apple.coreservices.appleevents"))',
         # System runtime read paths only (NOT whole host filesystem!)
         '(allow file-read* (subpath "/System") (subpath "/usr/lib") (subpath "/usr/bin") (subpath "/bin") (subpath "/sbin") (subpath "/Library/Frameworks") (subpath "/opt/homebrew") (subpath "/usr/local") (subpath "/private/etc/ssl") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/zero"))',
-        f"(allow file-read* file-write* (subpath {_sbpl_quote(ephemeral_home)}))",
+        f"(allow file-read* file-write* (subpath {_sbpl_quote(str(pathlib.Path(ephemeral_home).resolve()))}))",
         f"(allow file-read* (subpath {_sbpl_quote(cwd_abs)}))",
     ]
 
@@ -158,7 +158,8 @@ def build_macos_seatbelt_profile(policy: SandboxPolicy, ephemeral_home: str) -> 
         lines.append(f"(deny file-write* (subpath {_sbpl_quote(hooks)}))")
 
     if policy.protect_dotenv:
-        lines.append(f'(deny file-read* file-write* (regex #"^' + re.escape(cwd_abs) + r'/\.env(\..+)?$"))')
+        escaped_cwd = re.escape(cwd_abs).replace('"', '\\"')
+        lines.append(f'(deny file-read* file-write* (regex #"^' + escaped_cwd + r'(/.*)?/\.env(\..+)?$"))')
 
     for d in policy.deny_paths:
         dp = str(pathlib.Path(d).resolve())
