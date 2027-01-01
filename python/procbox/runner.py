@@ -27,6 +27,19 @@ def _bwrap_usable(bwrap_bin: str) -> bool:
         return False
 
 
+def _seatbelt_usable(sb_bin: str) -> bool:
+    try:
+        cp = subprocess.run(
+            [sb_bin, "-p", "(version 1)(allow default)", "/usr/bin/true"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2.0,
+        )
+        return cp.returncode == 0
+    except Exception:
+        return False
+
+
 def detect_capabilities() -> dict[str, object]:
     sys_name = platform.system()
     bwrap = shutil.which("bwrap")
@@ -36,7 +49,7 @@ def detect_capabilities() -> dict[str, object]:
         "os": sys_name,
         "bwrap": bwrap if (bwrap and _bwrap_usable(bwrap)) else None,
         "landlock_abi": ll_abi,
-        "macos_seatbelt": sb if sys_name == "Darwin" else None,
+        "macos_seatbelt": sb if (sys_name == "Darwin" and sb and _seatbelt_usable(sb)) else None,
     }
 
 

@@ -42,9 +42,10 @@ def host_matches_allowlist(host: str, patterns: list[str]) -> bool:
 class DomainAllowlistProxy:
     """Zero-dependency loopback HTTP & HTTPS CONNECT proxy with DNS-rebinding / SSRF blocking."""
 
-    def __init__(self, allowed_domains: list[str], *, block_private_ips: bool = True) -> None:
+    def __init__(self, allowed_domains: list[str], *, block_private_ips: bool = True, allowed_ports: tuple[int, ...] = (80, 443)) -> None:
         self.allowed_domains = list(allowed_domains)
         self.block_private_ips = block_private_ips
+        self.allowed_ports = set(allowed_ports)
         self._srv: socket.socket | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -77,6 +78,8 @@ class DomainAllowlistProxy:
             self._thread.join(timeout=1.0)
 
     def _resolve_and_verify(self, host: str, port: int) -> tuple[str, int] | None:
+        if self.allowed_ports and port not in self.allowed_ports:
+            return None
         if not host_matches_allowlist(host, self.allowed_domains):
             return None
         try:
@@ -104,7 +107,12 @@ class DomainAllowlistProxy:
         with client:
             client.settimeout(5.0)
             try:
-                data = client.recv(8192)
+                data = b""
+                while b"\r\n\r\n" not in data and len(data) < 65536:
+                    chunk = client.recv(8192)
+                    if not chunk:
+                        break
+                    data += chunk
                 if not data:
                     return
                 first_line = data.split(b"\r\n", 1)[0].decode("latin1")
@@ -113,7 +121,15 @@ class DomainAllowlistProxy:
                     return
                 method, target = parts[0].upper(), parts[1]
                 if method == "CONNECT":
-                    host, _, port_s = target.partition(":")
+                    if target.startswith("[") and "]" in target:
+                        end_b = target.index("]")
+                        host = target[1:end_b]
+                        rest = target[end_b + 1 :]
+                        port_s = rest[1:] if rest.startswith(":") else ""
+                    else:
+                        host, _, port_s = target.rpartition(":")
+                        if not host:
+                            host, port_s = target, ""
                     port = int(port_s) if port_s.isdigit() else 443
                     resolved = self._resolve_and_verify(host, port)
                     if resolved is None:
