@@ -214,6 +214,15 @@ export async function buildBwrapArgs(
   if ((policy.protectGitHooks ?? true) && existsSync(hooksDir)) {
     args.push('--ro-bind', hooksDir, hooksDir);
   }
+  for (const d of policy.denyPaths ?? []) {
+    const dp = canonicalPath(d);
+    const st = await stat(dp).catch(() => null);
+    if (st?.isDirectory()) {
+      args.push('--tmpfs', dp);
+    } else if (st?.isFile()) {
+      args.push('--ro-bind', '/dev/null', dp);
+    }
+  }
   args.push('--chdir', cwdAbs, '--', ...argv);
   return args;
 }
@@ -252,6 +261,10 @@ function findUsableBwrap(): string | null {
 
 export async function runSandboxed(argv: readonly string[], policy: SandboxPolicy = {}): Promise<SandboxResult> {
   if (argv.length === 0) throw new Error('argv must contain at least one command');
+  const timeoutMs = policy.timeoutMs ?? 30_000;
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new RangeError(`timeoutMs must be a positive finite number, got ${timeoutMs}`);
+  }
   const cwdAbs = resolve(policy.cwd ?? '.');
   const ephemeralHome = await mkdtemp(join(tmpdir(), 'procbox-ts-'));
   await chmod(ephemeralHome, 0o700);
@@ -308,7 +321,7 @@ export async function runSandboxed(argv: readonly string[], policy: SandboxPolic
             child.kill('SIGKILL');
           }
         }
-      }, policy.timeoutMs ?? 30_000);
+      }, timeoutMs);
 
       child.on('error', (err) => {
         clearTimeout(timer);
