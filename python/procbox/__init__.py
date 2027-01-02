@@ -10,7 +10,7 @@ from .policy import (
 from .proxy import DomainAllowlistProxy, is_blocked_ip
 from .runner import detect_capabilities, run_sandboxed, run_sandboxed_async
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 __all__ = [
     "__version__",
     "DomainAllowlistProxy",

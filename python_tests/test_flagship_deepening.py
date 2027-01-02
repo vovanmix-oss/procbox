@@ -22,7 +22,7 @@ from procbox.cli import run_cli
 
 
 def test_version_and_synthetic_passwd_builder(tmp_path: pathlib.Path) -> None:
-    assert procbox.__version__ == "0.1.1"
+    assert procbox.__version__ == "0.1.2"
 
     pw, gr = build_synthetic_passwd(uid=1001, gid=1002, ephemeral_home="/tmp/pb-home")
     pw_lines = [ln for ln in pw.splitlines() if ln.strip()]
