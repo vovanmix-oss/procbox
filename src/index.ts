@@ -164,7 +164,7 @@ export async function buildBwrapArgs(
   ephemeralHome: string,
   argv: readonly string[],
 ): Promise<string[]> {
-  const cwdAbs = resolve(policy.cwd ?? '.');
+  const cwdAbs = canonicalPath(policy.cwd ?? '.');
   const args = [
     bwrapBin,
     '--die-with-parent',
@@ -188,15 +188,15 @@ export async function buildBwrapArgs(
       args.push('--ro-bind', sysDir, sysDir);
     }
   }
-  const writableCwd = (policy.allowWrite ?? []).some((w) => resolve(w) === cwdAbs);
+  const writableCwd = (policy.allowWrite ?? []).some((w) => canonicalPath(w) === cwdAbs);
   args.push(writableCwd ? '--bind' : '--ro-bind', cwdAbs, cwdAbs);
 
   for (const r of policy.allowRead ?? []) {
-    const rp = resolve(r);
+    const rp = canonicalPath(r);
     if (existsSync(rp)) args.push('--ro-bind', rp, rp);
   }
   for (const w of policy.allowWrite ?? []) {
-    const wp = resolve(w);
+    const wp = canonicalPath(w);
     if (wp !== cwdAbs && existsSync(wp)) args.push('--bind', wp, wp);
   }
 
@@ -353,12 +353,8 @@ export interface SandboxCapabilities {
 
 export function detectCapabilities(): SandboxCapabilities {
   const plat = platform();
-  const sandboxExecPath = plat === 'darwin' && existsSync('/usr/bin/sandbox-exec') ? '/usr/bin/sandbox-exec' : null;
-  let bwrapPath: string | null = null;
-  if (plat === 'linux') {
-    const res = spawnSync('which', ['bwrap'], { encoding: 'utf8' });
-    if (res.status === 0 && res.stdout.trim()) bwrapPath = res.stdout.trim();
-  }
+  const sandboxExecPath = isSeatbeltUsable() ? '/usr/bin/sandbox-exec' : null;
+  const bwrapPath = plat === 'linux' ? findUsableBwrap() : null;
   const recommendedBackend = sandboxExecPath ? 'seatbelt' : bwrapPath ? 'bwrap' : 'fallback';
   return { platform: plat, recommendedBackend, sandboxExecPath, bwrapPath };
 }

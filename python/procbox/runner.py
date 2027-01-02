@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import pathlib
 import platform
@@ -74,7 +75,11 @@ def _kill_process_group(pid: int) -> None:
 
 
 def run_sandboxed(argv: list[str], policy: SandboxPolicy | None = None) -> SandboxResult:
+    if not argv:
+        raise ValueError("argv must contain at least one command")
     pol = policy or SandboxPolicy()
+    if not math.isfinite(pol.timeout_sec) or pol.timeout_sec <= 0:
+        raise ValueError(f"timeout_sec must be a positive finite number, got {pol.timeout_sec}")
     cwd_abs = str(pathlib.Path(pol.cwd).resolve())
     ephemeral_home = _prepare_ephemeral_home()
     proxy: DomainAllowlistProxy | None = None
@@ -116,7 +121,8 @@ def run_sandboxed(argv: list[str], policy: SandboxPolicy | None = None) -> Sandb
             )
         else:
             cmd = list(argv)
-            ll_abi = int(caps["landlock_abi"] or 0)
+            raw_abi = caps["landlock_abi"]
+            ll_abi = raw_abi if isinstance(raw_abi, int) else 0
             backend = f"linux-landlock-v{ll_abi}" if ll_abi > 0 else "posix-rlimit-isolated-home"
             preexec = make_preexec_confinement(
                 read_paths=sys_reads,

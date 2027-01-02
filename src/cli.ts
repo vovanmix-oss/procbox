@@ -18,7 +18,7 @@ function printHelp(): void {
       '  --deny <path>          Explicitly denied path (repeatable)',
       '  --allow-network        Allow outbound network access',
       '  --allow-local          Allow localhost bind/connect only',
-      '  --timeout <ms>         Timeout in milliseconds (default: 60000)',
+      '  --timeout <ms>         Timeout in milliseconds (default: 30000)',
       '  --require-kernel       Fail instead of falling back if OS confinement is unavailable',
       '  --no-protect-dotenv    Disable .env* read/write protection',
       '  --no-protect-hooks     Disable .git/hooks write protection',
@@ -125,6 +125,11 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  process.stderr.write(`procbox error: ${err instanceof Error ? err.message : String(err)}\n`);
+  const message = err instanceof Error ? err.message : String(err);
+  if (process.argv.includes('--json')) {
+    process.stdout.write(JSON.stringify({ error: message, exitCode: 2 }, null, 2) + '\n');
+  } else {
+    process.stderr.write(`procbox error: ${message}\n`);
+  }
   process.exit(2);
 });

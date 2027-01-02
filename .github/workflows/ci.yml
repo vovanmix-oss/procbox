@@ -20,9 +20,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: python -m pip install --upgrade pip pytest build
+      - run: python -m pip install --upgrade pip pytest pytest-cov hypothesis mypy build
       - run: python -m pip install -e .
-      - run: pytest -q python_tests
+      - run: mypy --strict python/procbox
+      - run: pytest -q python_tests --cov=procbox --cov-report=term-missing --cov-fail-under=70
       - run: python -m build
 
   typescript:
@@ -35,6 +36,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
-      - run: npm install --no-save
+      - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
+      - run: node scripts/verify-wild-corpus.mjs

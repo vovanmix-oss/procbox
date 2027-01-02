@@ -130,7 +130,13 @@ class DomainAllowlistProxy:
                         host, _, port_s = target.rpartition(":")
                         if not host:
                             host, port_s = target, ""
-                    port = int(port_s) if port_s.isdigit() else 443
+                    if port_s == "":
+                        port = 443
+                    elif not port_s.isdigit() or not (1 <= int(port_s) <= 65535):
+                        client.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+                        return
+                    else:
+                        port = int(port_s)
                     resolved = self._resolve_and_verify(host, port)
                     if resolved is None:
                         client.sendall(b"HTTP/1.1 403 Forbidden (Blocked by procbox policy)\r\n\r\n")

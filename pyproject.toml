@@ -38,4 +38,4 @@ procbox = "procbox.cli:main"
 where = ["python"]
 
 [tool.setuptools.package-data]
-procbox = ["py.typed"]
+procbox = ["py.typed", "llms.txt"]
