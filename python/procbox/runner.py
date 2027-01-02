@@ -10,15 +10,38 @@ import signal
 import subprocess
 import tempfile
 
-from .landlock import make_preexec_confinement, probe_landlock_abi
-from .policy import SandboxPolicy, SandboxResult, build_bwrap_args, build_macos_seatbelt_profile, scrub_environment
+from .landlock import count_uid_tasks, make_preexec_confinement, probe_landlock_abi
+from .policy import (
+    SandboxPolicy,
+    SandboxResult,
+    build_bwrap_args,
+    build_macos_seatbelt_profile,
+    build_synthetic_passwd,
+    scrub_environment,
+)
 from .proxy import DomainAllowlistProxy
 
 
 def _bwrap_usable(bwrap_bin: str) -> bool:
     try:
         cp = subprocess.run(
-            [bwrap_bin, "--ro-bind", "/", "/", "--", "/bin/true"],
+            [
+                bwrap_bin,
+                "--die-with-parent",
+                "--new-session",
+                "--unshare-pid",
+                "--unshare-ipc",
+                "--unshare-uts",
+                "--proc",
+                "/proc",
+                "--dev",
+                "/dev",
+                "--ro-bind",
+                "/",
+                "/",
+                "--",
+                "/bin/true",
+            ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=2.0,
@@ -54,11 +77,22 @@ def detect_capabilities() -> dict[str, object]:
     }
 
 
-def _prepare_ephemeral_home() -> str:
+def _prepare_ephemeral_home(synthesize_passwd: bool = True) -> str:
     root = tempfile.mkdtemp(prefix="procbox-")
     os.chmod(root, 0o700)
-    for sub in ("tmp", ".config", ".cache"):
+    for sub in ("tmp", ".config", ".cache", "etc"):
         os.makedirs(os.path.join(root, sub), mode=0o700, exist_ok=True)
+    if synthesize_passwd:
+        os.chmod(os.path.join(root, "etc"), 0o755)
+        passwd_txt, group_txt = build_synthetic_passwd(ephemeral_home=root)
+        passwd_path = os.path.join(root, "etc", "passwd")
+        group_path = os.path.join(root, "etc", "group")
+        with open(passwd_path, "w", encoding="utf-8") as fp:
+            fp.write(passwd_txt)
+        with open(group_path, "w", encoding="utf-8") as fg:
+            fg.write(group_txt)
+        os.chmod(passwd_path, 0o644)
+        os.chmod(group_path, 0o644)
     return root
 
 
@@ -81,7 +115,7 @@ def run_sandboxed(argv: list[str], policy: SandboxPolicy | None = None) -> Sandb
     if not math.isfinite(pol.timeout_sec) or pol.timeout_sec <= 0:
         raise ValueError(f"timeout_sec must be a positive finite number, got {pol.timeout_sec}")
     cwd_abs = str(pathlib.Path(pol.cwd).resolve())
-    ephemeral_home = _prepare_ephemeral_home()
+    ephemeral_home = _prepare_ephemeral_home(synthesize_passwd=pol.synthesize_passwd)
     proxy: DomainAllowlistProxy | None = None
 
     try:
@@ -92,6 +126,7 @@ def run_sandboxed(argv: list[str], policy: SandboxPolicy | None = None) -> Sandb
 
         env = scrub_environment(None, ephemeral_home, pol.pass_env, proxy_url=proxy_url)
         caps = detect_capabilities()
+        baseline_tasks = count_uid_tasks() if pol.max_procs > 0 else 0
 
         sys_reads = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/opt", cwd_abs, ephemeral_home] + [
             str(pathlib.Path(p).resolve()) for p in pol.allow_read
@@ -108,6 +143,8 @@ def run_sandboxed(argv: list[str], policy: SandboxPolicy | None = None) -> Sandb
                 max_memory_mb=pol.max_memory_mb,
                 max_procs=pol.max_procs,
                 enable_landlock=False,
+                set_no_new_privs=False,
+                baseline_uid_tasks=baseline_tasks,
             )
         elif caps["bwrap"]:
             cmd = build_bwrap_args(str(caps["bwrap"]), pol, ephemeral_home, argv)
@@ -118,6 +155,8 @@ def run_sandboxed(argv: list[str], policy: SandboxPolicy | None = None) -> Sandb
                 max_memory_mb=pol.max_memory_mb,
                 max_procs=pol.max_procs,
                 enable_landlock=False,
+                set_no_new_privs=False,
+                baseline_uid_tasks=baseline_tasks,
             )
         else:
             cmd = list(argv)
@@ -130,6 +169,8 @@ def run_sandboxed(argv: list[str], policy: SandboxPolicy | None = None) -> Sandb
                 max_memory_mb=pol.max_memory_mb,
                 max_procs=pol.max_procs,
                 enable_landlock=(ll_abi > 0),
+                set_no_new_privs=True,
+                baseline_uid_tasks=baseline_tasks,
             )
 
         proc = subprocess.Popen(

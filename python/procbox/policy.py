@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import re
-
 import os
 import pathlib
+import re
 from dataclasses import dataclass, field
 
 ALWAYS_STRIP_ENV_PREFIXES = (
@@ -65,6 +64,7 @@ class SandboxPolicy:
     max_procs: int = 64
     protect_git_hooks: bool = True
     protect_dotenv: bool = True
+    synthesize_passwd: bool = True
     fail_closed: bool = True
     allowed_ports: tuple[int, ...] = (80, 443)
 
@@ -76,6 +76,36 @@ class SandboxResult:
     stderr: str
     timed_out: bool
     backend_used: str
+
+
+def build_synthetic_passwd(
+    uid: int | None = None,
+    gid: int | None = None,
+    ephemeral_home: str = "/tmp",
+) -> tuple[str, str]:
+    """Builds minimal single-user /etc/passwd and /etc/group contents (fixes anthropics/sandbox-runtime#742).
+
+    Prevents host account enumeration while preserving getpwuid(os.getuid()) for git, ssh, Python, and Node.js.
+    """
+    eff_uid = os.getuid() if uid is None else uid
+    eff_gid = os.getgid() if gid is None else gid
+    safe_home = ephemeral_home.replace(":", "").replace("\n", "")
+
+    passwd_lines = [
+        f"root:x:0:0:root:{safe_home if eff_uid == 0 else '/root'}:/bin/sh",
+        "nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin",
+    ]
+    if eff_uid not in (0, 65534):
+        passwd_lines.append(f"sandbox:x:{eff_uid}:{eff_gid}:procbox:{safe_home}:/bin/sh")
+
+    group_lines = [
+        "root:x:0:",
+        "nogroup:x:65534:",
+    ]
+    if eff_gid not in (0, 65534):
+        group_lines.append(f"sandbox:x:{eff_gid}:")
+
+    return ("\n".join(passwd_lines) + "\n", "\n".join(group_lines) + "\n")
 
 
 def scrub_environment(
@@ -130,6 +160,7 @@ def build_macos_seatbelt_profile(policy: SandboxPolicy, ephemeral_home: str) -> 
         "(deny default)",
         "(allow process-fork)",
         "(allow process-exec)",
+        "(allow process-info* (target self))",
         "(allow signal (target self))",
         "(allow sysctl-read)",
         "(allow mach-lookup)",
@@ -168,7 +199,6 @@ def build_macos_seatbelt_profile(policy: SandboxPolicy, ephemeral_home: str) -> 
     if policy.allow_network:
         lines.append("(allow network*)")
     elif policy.allowed_domains or policy.allow_local_binding:
-        # Allow only loopback proxy / localhost sockets when domain proxy or local binding is active
         lines.append('(allow network-outbound (remote ip "localhost:*"))')
         if policy.allow_local_binding:
             lines.append('(allow network-inbound (local ip "localhost:*"))')
@@ -200,9 +230,29 @@ def build_bwrap_args(bwrap_bin: str, policy: SandboxPolicy, ephemeral_home: str,
     if not policy.allow_network and not policy.allowed_domains and not policy.allow_local_binding:
         args.append("--unshare-net")
 
-    for sys_dir in ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc/alternatives", "/etc/ssl", "/etc/ca-certificates", "/etc/resolv.conf"):
+    for sys_dir in (
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/lib",
+        "/lib64",
+        "/etc/alternatives",
+        "/etc/ssl",
+        "/etc/ca-certificates",
+        "/etc/resolv.conf",
+        "/etc/nsswitch.conf",
+    ):
         if os.path.exists(sys_dir):
             args.extend(["--ro-bind", sys_dir, sys_dir])
+
+    # Bind-mount synthetic single-user /etc/passwd and /etc/group (fixes anthropics/sandbox-runtime#742)
+    synth_passwd = os.path.join(ephemeral_home, "etc", "passwd")
+    synth_group = os.path.join(ephemeral_home, "etc", "group")
+    if policy.synthesize_passwd:
+        if os.path.isfile(synth_passwd):
+            args.extend(["--ro-bind", synth_passwd, "/etc/passwd"])
+        if os.path.isfile(synth_group):
+            args.extend(["--ro-bind", synth_group, "/etc/group"])
 
     writable_cwd = any(str(pathlib.Path(w).resolve()) == cwd_abs for w in policy.allow_write)
     if writable_cwd:

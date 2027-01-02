@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "procbox"
-version = "0.1.0"
-description = "Zero-Docker OS-native subprocess confinement SDK for Python & TypeScript agents (Linux Landlock/bwrap/rlimit + macOS Seatbelt + loopback domain-allowlist proxy) with zero host-workdir dotfile leaks on SIGKILL."
+version = "0.1.1"
+description = "Zero-Docker OS-native subprocess confinement SDK for Python & TypeScript agents (Linux Landlock/bwrap/rlimit + macOS Seatbelt + loopback domain-allowlist proxy) with live red-team isolation auditing and zero SIGKILL dotfile leaks."
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "vovanmix" }]
@@ -39,3 +39,6 @@ where = ["python"]
 
 [tool.setuptools.package-data]
 procbox = ["py.typed", "llms.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["python_tests"]

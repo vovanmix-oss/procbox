@@ -61,6 +61,28 @@ def probe_landlock_abi() -> int:
         return 0
 
 
+def count_uid_tasks(uid: int | None = None) -> int:
+    """Counts active tasks/threads owned by `uid` so RLIMIT_NPROC caps delta child tasks rather than starving when host UID already has >max_procs threads."""
+    target_uid = os.getuid() if uid is None else uid
+    if platform.system() != "Linux" or not os.path.isdir("/proc"):
+        return 0
+    total = 0
+    try:
+        for entry in os.scandir("/proc"):
+            if not entry.name.isdigit():
+                continue
+            try:
+                if entry.stat(follow_symlinks=False).st_uid != target_uid:
+                    continue
+                task_dir = os.path.join(entry.path, "task")
+                total += len(os.listdir(task_dir))
+            except OSError:
+                continue
+    except OSError:
+        return 0
+    return total
+
+
 def make_preexec_confinement(
     *,
     read_paths: list[str],
@@ -68,27 +90,36 @@ def make_preexec_confinement(
     max_memory_mb: int,
     max_procs: int,
     enable_landlock: bool = True,
+    set_no_new_privs: bool = True,
+    baseline_uid_tasks: int = 0,
 ) -> Callable[[], None]:
-    """Child preexec_fn applying setsid(), RLIMITs, NO_NEW_PRIVS, and Linux Landlock."""
+    """Child preexec_fn applying setsid(), RLIMITs, optional NO_NEW_PRIVS, and Linux Landlock."""
+    target_nproc = baseline_uid_tasks + max_procs if max_procs > 0 else 0
 
     def _preexec() -> None:
         os.setsid()
         mem_bytes = max_memory_mb * 1024 * 1024
         try:
-            resource.setrlimit(resource.RLIMIT_AS, (mem_bytes, mem_bytes))
+            _, hard_as = resource.getrlimit(resource.RLIMIT_AS)
+            eff_as = mem_bytes if hard_as == resource.RLIM_INFINITY else min(mem_bytes, hard_as)
+            resource.setrlimit(resource.RLIMIT_AS, (eff_as, eff_as))
         except Exception:
             pass
         try:
             fsize = 256 * 1024 * 1024
-            resource.setrlimit(resource.RLIMIT_FSIZE, (fsize, fsize))
+            _, hard_fs = resource.getrlimit(resource.RLIMIT_FSIZE)
+            eff_fs = fsize if hard_fs == resource.RLIM_INFINITY else min(fsize, hard_fs)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (eff_fs, eff_fs))
         except Exception:
             pass
-        if max_procs > 0 and hasattr(resource, "RLIMIT_NPROC"):
+        if target_nproc > 0 and hasattr(resource, "RLIMIT_NPROC"):
             try:
-                resource.setrlimit(resource.RLIMIT_NPROC, (max_procs, max_procs))
+                _, hard_np = resource.getrlimit(resource.RLIMIT_NPROC)
+                eff_np = target_nproc if hard_np == resource.RLIM_INFINITY else min(target_nproc, hard_np)
+                resource.setrlimit(resource.RLIMIT_NPROC, (eff_np, eff_np))
             except Exception:
                 pass
-        if platform.system() != "Linux":
+        if platform.system() != "Linux" or (not set_no_new_privs and not enable_landlock):
             return
 
         try:

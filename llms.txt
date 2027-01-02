@@ -1,20 +1,22 @@
-# procbox (`procbox-js` on npm / `procbox` on PyPI)
+# procbox (`procbox` on PyPI / `procbox-js` on npm)
 
 Zero-Docker OS-native subprocess confinement SDK & CLI for coding agents (Linux `bwrap`/Landlock + macOS Seatbelt `sandbox-exec`).
 
 ## Install
-- Node/TS: `npm install procbox-js`
 - Python: `pip install procbox`
+- Node/TS: `npm install procbox-js`
 
-## CLI
-- `procbox --capabilities [--json]` — Inspect available OS confinement backend (`seatbelt`, `bwrap`, or `fallback`).
-- `procbox --print-profile [--cwd <dir>] [--allow-write <dir>]` — Print compiled macOS Seatbelt SBPL profile.
-- `procbox [--cwd <dir>] [--allow-read <p>] [--allow-write <p>] [--deny <p>] [--allow-network] [--allow-local] [--timeout <ms>] [--require-kernel] [--json] -- <cmd> [args...]`
-- Exit codes: child exit code (`0` on success), `124` on timeout, `2` on usage/policy error.
+## Python CLI (`procbox`)
+- `procbox --probe` — Print detected kernel confinement capabilities as JSON.
+- `procbox --self-test [--require-kernel] [--json]` — Run 5 live red-team isolation probes (`srt#139` `SIGKILL` dotfile zero-leak, `srt#160` `/proc` sibling `environ`/`cmdline` shield, `srt#742` synthetic single-user `/etc/passwd` bind-mount, env secret/hijack scrubbing, `.env*` & `.git/hooks` shield).
+- `procbox [--cwd <dir>] [--allow-read <p>] [--allow-write <p>] [--deny <p>] [--allow-domain <host>] [--allow-network] [--allow-local] [--timeout <sec>] [--json] -- <cmd> [args...]`
+- Exit codes: child exit code (`0` on success), `124` on timeout, `1` on failed `--self-test`, `2` on usage/policy error.
+
+## Key Python Exports (`import procbox`)
+- `run_sandboxed(argv, policy)` / `await run_sandboxed_async(argv, policy)`
+- `audit_isolation(cwd=None, require_kernel=False) -> IsolationAuditReport`
+- `build_synthetic_passwd(uid=None, gid=None, ephemeral_home="/tmp") -> tuple[str, str]`
+- `build_bwrap_args(...)`, `build_macos_seatbelt_profile(...)`, `scrub_environment(...)`, `DomainAllowlistProxy`
 
 ## Key TypeScript Exports (`import { ... } from 'procbox-js'`)
-- `detectCapabilities()` — Returns `{ platform, recommendedBackend, sandboxExecPath, bwrapPath }`.
-- `buildMacosSeatbeltProfile(policy, ephemeralHome)` — Canonicalizes symlinks (`/tmp` -> `/private/tmp`), protects `.ssh`/`.aws`/`.gnupg`/`.config/gh`/`.npmrc`/`Library/Keychains`, `.git/hooks`, and nested `.env*` files.
-- `buildBwrapArgs(bwrapBin, policy, ephemeralHome, argv)` — Linux bubblewrap confinement args.
-- `scrubEnvironment(env, extraAllow?)` — Strips host secrets while keeping safe runtime env vars.
-- `runSandboxed(argv, policy)` — Runs subprocess with ephemeral `$HOME` (cleaned up on exit) and returns `{ exitCode, stdout, stderr, backend, timedOut, durationMs }`.
+- `detectCapabilities()`, `buildMacosSeatbeltProfile(policy, ephemeralHome)`, `buildBwrapArgs(...)`, `scrubEnvironment(...)`, `runSandboxed(argv, policy)`
